@@ -7,6 +7,7 @@ from code_runner import handle_code_blocks
 from config import MAX_COMPLETION_TOKENS, MAX_TOKENS, MODEL_NAME, TEMPERATURE
 from export import export_conversation
 from llm import build_data_context, build_messages, build_system_prompt, get_client
+from security import sanitize_dataframe_for_prompt, validate_llm_output, validate_user_input
 from state import build_data_summary
 
 
@@ -24,6 +25,18 @@ def render_sidebar() -> None:
                     f"CSV file uploaded successfully! "
                     f"Loaded {df.shape[0]} rows and {df.shape[1]} columns."
                 )
+
+                safe_df = sanitize_dataframe_for_prompt(df)
+                flagged_cols = [
+                    orig for orig, safe in zip(df.columns, safe_df.columns)
+                    if str(orig) != str(safe)
+                ]
+                if flagged_cols:
+                    st.warning(
+                        f"⚠️ Suspicious content detected in column name(s): "
+                        f"{flagged_cols}.  These have been sanitized in the "
+                        f"prompt to prevent indirect prompt injection."
+                    )
                 with st.expander("Preview Data"):
                     col1, col2 = st.columns(2)
                     with col1:
@@ -66,6 +79,16 @@ def render_chat_history() -> None:
 
 
 def handle_user_input(user_input: str) -> None:
+    check = validate_user_input(user_input)
+    if not check.is_safe:
+        with st.chat_message("assistant"):
+            st.warning(
+                f"⚠️ **Input blocked:** {check.reason}\n\n"
+                "This is a safety measure to prevent prompt injection attacks. "
+                "Please rephrase your question."
+            )
+        return
+
     df = st.session_state.df
     st.session_state.messages.append({"role": "user", "content": user_input})
 
@@ -88,6 +111,14 @@ def handle_user_input(user_input: str) -> None:
                     max_completion_tokens=MAX_COMPLETION_TOKENS,
                 )
                 reply = response.choices[0].message.content
+
+                output_check = validate_llm_output(reply)
+                if not output_check.is_safe:
+                    st.warning(
+                        "⚠️ The model's response may have been influenced by a "
+                        "prompt injection attempt.  Review the answer carefully."
+                    )
+
                 placeholder.markdown(reply)
 
                 fig = handle_code_blocks(reply, df) if "```python" in reply else None
