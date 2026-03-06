@@ -14,15 +14,20 @@ from state import build_data_summary
 def render_sidebar() -> None:
     with st.sidebar:
         st.header("Data Upload")
-        uploaded_file = st.file_uploader("Upload a CSV file", type=["csv"])
+        uploaded_file = st.file_uploader("Upload a CSV/JSON/Excel file", type=["csv", "json", "xlsx"])
 
         if uploaded_file:
             try:
-                df = pd.read_csv(uploaded_file)
+                if uploaded_file.type == "application/json":
+                    df = pd.read_json(uploaded_file)
+                elif uploaded_file.type == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":
+                    df = pd.read_excel(uploaded_file)
+                else:
+                    df = pd.read_csv(uploaded_file)
                 st.session_state.df = df
                 st.session_state.data_summary = build_data_summary(df)
                 st.success(
-                    f"CSV file uploaded successfully! "
+                    f"File uploaded successfully! "
                     f"Loaded {df.shape[0]} rows and {df.shape[1]} columns."
                 )
 
@@ -51,7 +56,7 @@ def render_sidebar() -> None:
             except Exception as exc:
                 st.error(f"Error reading CSV file: {exc}")
         else:
-            st.info("Please upload a CSV file to get started.")
+            st.info("Please upload a CSV/JSON/Excel file to get started.")
 
         if st.session_state.messages:
             st.markdown("---")
@@ -111,6 +116,7 @@ def handle_user_input(user_input: str) -> None:
                     max_completion_tokens=MAX_COMPLETION_TOKENS,
                 )
                 reply = response.choices[0].message.content
+                st.caption(f"Model used: `{response.model}`")
 
                 output_check = validate_llm_output(reply)
                 if not output_check.is_safe:
